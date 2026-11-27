@@ -1,4 +1,4 @@
-# Cycles of Care · diario
+# Giornale delle cure agricole e quaderno di bordo di una memoria corta 
 
 Un diario personale per prendersi cura: le zone di coltivazione (le **isole**), le **specie** che ci vivono, le **note** con foto e video, i **luoghi** sulla mappa e un **calendario** che mostra, mese per mese, cosa c'è da fare per ogni pianta.
 

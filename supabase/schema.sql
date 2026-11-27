@@ -38,3 +38,7 @@ $$;
 
 revoke all on function public.ping() from public;
 grant execute on function public.ping() to anon;
+
+alter table note_media add column species_id uuid references species on delete cascade;
+alter table note_media drop constraint note_media_owner;
+alter table note_media add constraint note_media_owner check (num_nonnulls(note_id, place_id, fact_id, species_id) = 1);

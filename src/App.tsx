@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { NativeSelect } from '@/components/native-select'
 import { MediaBlock } from '@/components/MediaBlock'
 import { uploadFiles, purgeMedia } from '@/lib/media'
+import { PhotoGallery } from '@/components/PhotoGallery'
 
 type R = Record<string, any>
 const MESI = ['G', 'F', 'M', 'A', 'M', 'G', 'L', 'A', 'S', 'O', 'N', 'D']
@@ -52,12 +53,11 @@ function Landing({ onRecovery }: { onRecovery: () => void }) {
   return (
     <div className="grid gap-8 py-6">
       <header className="grid gap-2 max-w-prose">
-        <h1>Cycles of Care · diario</h1>
+        <h1 style={{fontSize: '32px'}}>Giornale delle cure agricole e quaderno di bordo di una memoria corta </h1>
         <p>
           Un diario per prendersi cura: isole di coltivazione, specie, note con foto
           e un calendario che mostra mese per mese cosa c’è da fare.
-        </p>
-        <p className="m">
+
           È un progetto personale e l’accesso è riservato. Se ti piace l'idea, il codice è aperto:
           puoi <a href={REPO} target="_blank" rel="noreferrer">installarti la tua copia</a>,
           gratis e con i tuoi dati.
@@ -387,6 +387,7 @@ function Plant({ id }: { id: string }) {
   }
   const delSpecie = async () => {
     if (!confirm(`Eliminare «${s.common_name}» dall'archivio? Verrà tolta da tutte le isole e perderà note, scoperte e calendario.`)) return
+    await purgeMedia('species_id', [id])
     await purgeMedia('fact_id', facts.map(f => f.id))
     const { error } = await supabase.from('species').delete().eq('id', id)
     if (error) return alert(error.message)
@@ -396,16 +397,31 @@ function Plant({ id }: { id: string }) {
   const tog = async (a: string, m: number) => { has(a, m) ? await supabase.from('species_calendar').delete().match({ species_id: id, activity: a, month: m }) : await supabase.from('species_calendar').insert({ species_id: id, activity: a, month: m }); loadC() }
   return <><br /><a href="#/specie">← Archivio</a><h1>{s.common_name} <i className="m text-base">{s.scientific_name}</i></h1>
     <h2>Isole</h2>{isl.map(x => <p key={x.islands.id}><a href={`#/isola/${x.islands.id}`}>{x.islands.name}</a> · {x.role}</p>)}
-    <h2>Note generali</h2>
-    <Textarea value={notes} onChange={e => { setNotes(e.target.value); setMsg('') }} />
-    <Button variant="outline" size="sm" onClick={saveNotes}>Salva note</Button>
-    <span className="m text-sm"> {notes !== saved ? 'Modifiche non salvate' : msg}</span>
+    <h2>Foto per riconoscimento</h2>
+    <PhotoGallery col="species_id" id={id} />
     <h2>Cose che scopro</h2>
     {facts.map(f => <FactItem key={f.id} f={f} onDelete={() => delFact(f.id)} onSaved={loadF} />)}
     <Input placeholder="Titolo" value={t} onChange={e => setT(e.target.value)} /><Textarea placeholder="Testo" value={b} onChange={e => setB(e.target.value)} />
     <Button variant="outline" size="sm" onClick={() => t && ins('species_facts', { species_id: id, title: t, body: b }, () => { setT(''); setB(''); loadF() })}>Aggiungi</Button>
-    <h2>Calendario</h2><table><thead><tr><th></th>{MESI.map((m, i) => <th key={i}>{m}</th>)}</tr></thead>
-      <tbody>{ATT.map(a => <tr key={a}><td>{a}</td>{MESI.map((_, i) => <td key={i}><Button variant={has(a, i + 1) ? 'default' : 'ghost'} size="sm" className="h-6 w-6 p-0" onClick={() => tog(a, i + 1)}>{has(a, i + 1) ? '●' : '·'}</Button></td>)}</tr>)}</tbody></table>
+    <h2>Calendario</h2>
+    <div className="overflow-x-auto">
+      <table className="w-full table-fixed">
+        <colgroup><col style={{ width: '4.6rem' }} /></colgroup>
+        <thead><tr><th />{MESI.map((m, i) => <th key={i} className="text-center text-xs" style={{ padding: 0 }}>{m}</th>)}</tr></thead>
+        <tbody>{ATT.map(a => <tr key={a}>
+          <td className="text-xs sm:text-sm" style={{ padding: '1px 4px 1px 0' }}>{a}</td>
+          {MESI.map((_, i) => <td key={i} style={{ padding: 1 }}>
+            <Button variant={has(a, i + 1) ? 'default' : 'ghost'} size="sm" className="h-7 w-full min-w-0 p-0"
+              style={has(a, i + 1) ? { background: COL[a], color: '#1c1c1a' } : undefined}
+              onClick={() => tog(a, i + 1)}>{has(a, i + 1) ? '●' : '·'}</Button>
+          </td>)}
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <h2>Note generali</h2>
+    <Textarea value={notes} onChange={e => { setNotes(e.target.value); setMsg('') }} />
+    <Button variant="outline" size="sm" onClick={saveNotes}>Salva note</Button>
+    <span className="m text-sm"> {notes !== saved ? 'Modifiche non salvate' : msg}</span>
     <h2>Elimina specie</h2>
     <Button variant="outline" size="sm" onClick={delSpecie}>🗑️</Button></>
 }

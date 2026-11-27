@@ -227,6 +227,10 @@ input,
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+.max-w-prose {
+  max-width: unset;
+}
+
 @layer base {
   body {
     font-family: Georgia, 'Times New Roman', serif;

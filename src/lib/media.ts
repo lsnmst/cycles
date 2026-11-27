@@ -1,7 +1,7 @@
 import { supabase } from './supabase'
-export type Col = 'note_id' | 'place_id' | 'fact_id'
+export type Col = 'note_id' | 'place_id' | 'fact_id' | 'species_id'
 const MAX_VIDEO = 50 * 1024 * 1024 // verifica il limite in Supabase → Storage → Settings
-const DIR: Record<Col, string> = { note_id: 'notes', place_id: 'places', fact_id: 'facts' }
+const DIR: Record<Col, string> = { note_id: 'notes', place_id: 'places', fact_id: 'facts', species_id: 'species' }
 
 export async function resizeImage(file: File, max = 1600, q = 0.82): Promise<Blob> {
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' })

@@ -117,8 +117,8 @@ export async function exportBooklet() {
       body.push(H(3, 'Specie'))
       for (const role of [...new Set(sp.map(x => x.role || 'senza ruolo'))].sort()) {
         body.push(new Paragraph({ keepNext: true, spacing: { before: 80, after: 40 }, children: [run(role, { bold: true })] }))
-        sp.filter(x => (x.role || 'senza ruolo') === role).map(x => spById.get(x.species_id)).filter(Boolean).sort(byName)
-          .forEach(s => body.push(bullet([run((s!.common_name ?? '') + '  '), run(s!.scientific_name, { italics: true, color: GREY })])))
+        sp.filter(x => (x.role || 'senza ruolo') === role).map(x => spById.get(x.species_id)).filter((s): s is R => !!s).sort(byName)
+          .forEach(s => body.push(bullet([run((s.common_name ?? '') + '  '), run(s.scientific_name, { italics: true, color: GREY })])))
       }
     }
     const tb = tables('island_id', i.id)
@@ -158,7 +158,7 @@ export async function exportBooklet() {
       const isl = p.island_id ? islById.get(p.island_id)?.name : null
       body.push(H(2, p.title), new Paragraph({
         children: [...(isl ? [run(isl + ' · ', { italics: true, color: GREY })] : []),
-          link(`https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lng}#map=16/${p.lat}/${p.lng}`, `${p.lat}, ${p.lng}`)],
+        link(`https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lng}#map=16/${p.lat}/${p.lng}`, `${p.lat}, ${p.lng}`)],
       }), ...text(p.body), ...await media('place_id', p.id))
     }
   }

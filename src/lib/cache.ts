@@ -47,6 +47,7 @@ export async function warm() {
     for (const i of islands) await Promise.all([
         f('*', 'islands', 'id', i.id),
         f('*', 'notes', 'island_id', i.id, 'on_date'),
+        f('*', 'data_tables', 'island_id', i.id),
         f('role,species(id,common_name,scientific_name)', 'island_species', 'island_id', i.id, 'role'),
     ])
     for (const s of species) await Promise.all([
@@ -54,6 +55,7 @@ export async function warm() {
         f('*', 'species_facts', 'species_id', s.id),
         f('*', 'species_calendar', 'species_id', s.id, 'month'),
         f('role,islands(id,name)', 'island_species', 'species_id', s.id, 'role'),
+        f('*', 'data_tables', 'species_id', s.id),
     ])
     localStorage.setItem('warm-at', new Date().toISOString())
 }

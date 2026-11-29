@@ -9,6 +9,7 @@ import { NativeSelect } from '@/components/native-select'
 import { MediaBlock } from '@/components/MediaBlock'
 import { uploadFiles, purgeMedia } from '@/lib/media'
 import { PhotoGallery } from '@/components/PhotoGallery'
+import { DataTables } from '@/components/DataTables'
 
 type R = Record<string, any>
 const MESI = ['G', 'F', 'M', 'A', 'M', 'G', 'L', 'A', 'S', 'O', 'N', 'D']
@@ -53,7 +54,7 @@ function Landing({ onRecovery }: { onRecovery: () => void }) {
   return (
     <div className="grid gap-8 py-6">
       <header className="grid gap-2 max-w-prose">
-        <h1 style={{fontSize: '32px'}}>Giornale delle cure agricole e quaderno di bordo di una memoria corta </h1>
+        <h1 style={{ fontSize: '32px' }}>Giornale delle cure agricole e quaderno di bordo di una memoria corta </h1>
         <p>
           Un diario per prendersi cura: isole di coltivazione, specie, note con foto
           e un calendario che mostra mese per mese cosa c’è da fare.
@@ -335,8 +336,11 @@ function Island({ id }: { id: string }) {
       <NativeSelect value={add} onChange={e => setAdd(e.target.value)}><option value="">Specie…</option>{all.map(s => <option key={s.id} value={s.id}>{s.common_name}</option>)}</NativeSelect>
       <Input placeholder="ruolo" value={role} onChange={e => setRole(e.target.value)} />
       <Button variant="outline" size="sm" onClick={() => add && ins('island_species', { island_id: id, species_id: add, role }, loadS)}>Aggiungi specie</Button>
-    </div><br /><br /><h2>Calendario</h2>
+    </div>
+    <br /><br /><h2>Calendario</h2>
     <CalendarView species={sp.map(x => x.species)} />
+    <br /><br /><h2 className="tabella">Tabelle</h2>
+    <DataTables col="island_id" id={id} />
     <br /><br /><h2>Elimina isola</h2>
     <Button variant="outline" size="sm" onClick={delIsland}>🗑️</Button></>
 }
@@ -422,6 +426,8 @@ function Plant({ id }: { id: string }) {
     <Textarea value={notes} onChange={e => { setNotes(e.target.value); setMsg('') }} />
     <Button variant="outline" size="sm" onClick={saveNotes}>Salva note</Button>
     <span className="m text-sm"> {notes !== saved ? 'Modifiche non salvate' : msg}</span>
+    <h2 className="tabella">Tabelle</h2>
+    <DataTables col="species_id" id={id} />
     <h2>Elimina specie</h2>
     <Button variant="outline" size="sm" onClick={delSpecie}>🗑️</Button></>
 }

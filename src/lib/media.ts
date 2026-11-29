@@ -12,12 +12,18 @@ export async function resizeImage(file: File, max = 1600, q = 0.82): Promise<Blo
     return new Promise((ok, ko) => c.toBlob(b => b ? ok(b) : ko(new Error('Immagine non convertibile')), 'image/jpeg', q))
 }
 
+export async function prepare(f: File) {
+    if (f.type.startsWith('image/')) return { blob: await resizeImage(f), ext: 'jpg', kind: 'photo' as const }
+    if (f.type.startsWith('video/')) {
+        if (f.size > MAX_VIDEO) throw new Error(`${f.name}: video oltre 50 MB, usa un link`)
+        return { blob: f as Blob, ext: f.name.split('.').pop()?.toLowerCase() ?? 'mp4', kind: 'video' as const }
+    }
+    throw new Error(`${f.name}: formato non supportato`)
+}
+
 export async function uploadFiles(files: File[], col: Col, id: string) {
     for (const f of files) {
-        let body: Blob = f, ext = f.name.split('.').pop()?.toLowerCase() ?? 'bin', kind = 'video'
-        if (f.type.startsWith('image/')) { body = await resizeImage(f); ext = 'jpg'; kind = 'photo' }
-        else if (f.type.startsWith('video/')) { if (f.size > MAX_VIDEO) throw new Error(`${f.name}: video oltre 50 MB, usa un link`) }
-        else throw new Error(`${f.name}: formato non supportato`)
+        const { blob: body, ext, kind } = await prepare(f)
         const path = `${DIR[col]}/${id}/${crypto.randomUUID()}.${ext}`
         const up = await supabase.storage.from('media').upload(path, body, { contentType: body.type })
         if (up.error) throw up.error

@@ -8,7 +8,7 @@ type T = { id: string; title: string; headers: string[]; cells: string[][] }
 type Owner = 'island_id' | 'species_id'
 
 // "12,50" e "1.234,56" → numero; testo → null
-const num = (v: string) => {
+export const num = (v: string) => {
     let s = v.trim().replace(/\s|€/g, '')
     if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.')
     return s !== '' && !isNaN(+s) ? +s : null

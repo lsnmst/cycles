@@ -7,9 +7,10 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { NativeSelect } from '@/components/native-select'
 import { MediaBlock } from '@/components/MediaBlock'
-import { uploadFiles, purgeMedia } from '@/lib/media'
+import { purgeMedia } from '@/lib/media'
 import { PhotoGallery } from '@/components/PhotoGallery'
 import { DataTables } from '@/components/DataTables'
+import { enqueue, queueFiles, withPending, useOutbox, retry, discard, describe, pendingCount, flush } from '@/lib/outbox'
 
 type R = Record<string, any>
 const MESI = ['G', 'F', 'M', 'A', 'M', 'G', 'L', 'A', 'S', 'O', 'N', 'D']
@@ -139,7 +140,7 @@ function Islands() {
   return <><h1>Le mie isole</h1>
     {r.map(i => <p key={i.id}><a href={`#/isola/${i.id}`}>{i.name}</a> <span className="m">{i.location_text}</span></p>)}
     <br /><br /><form onSubmit={e => { e.preventDefault(); ins('islands', { name: n }, () => { setN(''); load() }) }}>
-      <Input placeholder="Nome nuova isola" value={n} onChange={e => setN(e.target.value)} /> <Button variant="outline" size="sm">Aggiungi isola</Button></form></>
+      <Input placeholder="Nome nuova isola" value={n} onChange={e => setN(e.target.value)} /> <Button type="submit" variant="outline" size="sm">Aggiungi isola</Button></form></>
 }
 
 function CalendarView({ species }: { species: R[] }) {
@@ -194,12 +195,11 @@ function Calendar() {
   return <><h1>Calendario</h1><CalendarView species={sp} /></>
 }
 
-function NoteItem({ n, onDelete, onSaved }: { n: R; onDelete: () => void; onSaved: () => void }) {
+function NoteItem({ n, onDelete }: { n: R; onDelete: () => void }) {
   const [edit, setEdit] = useState(false), [body, setBody] = useState(n.body), [date, setDate] = useState(n.on_date)
   const save = async () => {
-    const { error } = await supabase.from('notes').update({ body, on_date: date }).eq('id', n.id)
-    if (error) return alert(error.message)
-    setEdit(false); onSaved()
+    await enqueue({ t: 'note_update', id: n.id, patch: { body, on_date: date } })
+    setEdit(false)
   }
   return <div className="my-4 diario">
     {edit ? <div className="grid gap-2 max-w-xl">
@@ -210,7 +210,9 @@ function NoteItem({ n, onDelete, onSaved }: { n: R; onDelete: () => void; onSave
         <Button size="sm" variant="ghost" onClick={() => { setBody(n.body); setDate(n.on_date); setEdit(false) }}>Annulla</Button>
       </div>
     </div> : <>
-      <span className="m">{n.on_date}</span>{' '}
+      <span className="m">{n.on_date}</span>
+      {n._pending && <span className="m text-xs"> · in attesa di sincronizzazione</span>}
+      {n._error && <span className="text-xs text-red-700"> · non sincronizzata</span>}{' '}
       <Button variant="ghost" size="sm" onClick={() => setEdit(true)}>Modifica</Button>
       <Button variant="ghost" size="sm" onClick={onDelete}>Elimina nota</Button>
       <p className="whitespace-pre-wrap">{n.body}</p>
@@ -275,7 +277,10 @@ function PlaceItem({ p, onDelete, onSaved }: { p: R; onDelete: () => void; onSav
 
 function Island({ id }: { id: string }) {
   const [is, loadI] = useRows('*', 'islands', 'id', id); const i = is[0]
-  const [notes, loadN] = useRows('*', 'notes', 'island_id', id, 'on_date')
+  const [notesRaw, loadN] = useRows('*', 'notes', 'island_id', id, 'on_date')
+  const { synced } = useOutbox()
+  useEffect(() => { if (synced) loadN() }, [synced])
+  const notes = withPending(notesRaw, id)
   const [spRaw, loadS] = useRows('role,species(id,common_name,scientific_name)', 'island_species', 'island_id', id, 'role')
   const sp = [...spRaw].sort((a, b) => (a.role ?? '').localeCompare(b.role ?? '') || (a.species.common_name ?? '').localeCompare(b.species.common_name ?? ''))
   const [all] = useRows('id,common_name,scientific_name', 'species', undefined, undefined, 'common_name')
@@ -284,10 +289,10 @@ function Island({ id }: { id: string }) {
   const [files, setFiles] = useState<File[]>([]), [nonce, setNonce] = useState(0)
   const saveNote = async () => {
     if (!body && !files.length) return
-    const { data, error } = await supabase.from('notes').insert({ island_id: id, body, on_date: date }).select('id').single()
-    if (error) return alert(error.message)
-    try { await uploadFiles(files, 'note_id', data.id) } catch (x: any) { alert(x.message) }
-    setBody(''); setFiles([]); setNonce(n => n + 1); loadN()
+    const nid = crypto.randomUUID()
+    await enqueue({ t: 'note_insert', row: { id: nid, island_id: id, body, on_date: date } })
+    try { await queueFiles(files, nid) } catch (x: any) { alert(x.message) }
+    setBody(''); setFiles([]); setNonce(n => n + 1)
   }
   useEffect(() => { if (i) setF(i) }, [i?.id])
   if (!i) return null
@@ -300,8 +305,7 @@ function Island({ id }: { id: string }) {
   }
   const delNote = async (nid: string) => {
     if (!confirm('Eliminare questa nota e i suoi media?')) return
-    await purgeMedia('note_id', [nid])
-    await supabase.from('notes').delete().eq('id', nid); loadN()
+    await enqueue({ t: 'note_delete', id: nid })
   }
   const unlink = async (sid: string, name: string) => {
     if (!confirm(`Togliere «${name}» da quest'isola? Resta nell'archivio.`)) return
@@ -323,7 +327,7 @@ function Island({ id }: { id: string }) {
       <Input key={nonce} type="file" multiple accept="image/*,video/*" onChange={e => setFiles([...(e.target.files ?? [])])} />
       <div><Button variant="outline" size="sm" onClick={saveNote}>Aggiungi nota</Button></div>
     </div>
-    {[...notes].reverse().map(n => <NoteItem key={n.id} n={n} onDelete={() => delNote(n.id)} onSaved={loadN} />)}
+    {[...notes].reverse().map(n => <NoteItem key={n.id} n={n} onDelete={() => delNote(n.id)} />)}
     <h2 className="specie">Specie ({sp.length})</h2>
     {[...new Set(sp.map(x => x.role ?? 'senza ruolo'))].map(r => <div key={r} className="my-2">
       <div className="m">{r}</div>
@@ -471,7 +475,7 @@ function NewPassword({ done }: { done: () => void }) {
     <Input type={t} autoComplete="new-password" minLength={8} placeholder="nuova password (min. 8 caratteri)" value={p} onChange={e => setP(e.target.value)} />
     <Input type={t} autoComplete="new-password" placeholder="ripeti la password" value={p2} onChange={e => setP2(e.target.value)} />
     <label className="text-sm"><input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)} /> Mostra password</label>
-    <div><Button>Salva password</Button></div>
+    <div><Button type="submit">Salva password</Button></div>
     <span className="text-sm text-red-700">{msg}</span>
   </form>
 }
@@ -485,11 +489,19 @@ function OfflineBar() {
     setBusy(false)
   }
   useEffect(() => { if (online && (!at || Date.now() - +new Date(at) > 12 * 3600e3)) run() }, [online])
+  const { list, busy: syncing } = useOutbox()
+  const waiting = list.filter(e => !e.error).length, failed = list.filter(e => e.error)
   const when = at ? new Date(at).toLocaleString('it-IT') : 'mai'
   return <div className="m text-sm py-1 cache">
     {online
       ? <>Dati salvati sul dispositivo: {when} <Button variant="ghost" size="sm" disabled={busy} onClick={run}>{busy ? 'Aggiornamento…' : 'Aggiorna ora'}</Button></>
-      : <>Offline, sola lettura. Dati aggiornati: {when}</>}
+      : <>Offline: puoi scrivere nel diario, il resto è in sola lettura. Dati aggiornati: {when}</>}
+    {waiting > 0 && <span> · {syncing ? 'Sincronizzo…' : `${waiting} modifiche del diario in attesa`}</span>}
+    {failed.map(e => <div key={e.key} className="text-red-700">
+      Non sincronizzato ({describe(e.op)}): {e.error}
+      <Button variant="ghost" size="sm" onClick={() => retry(e.key)}>Riprova</Button>
+      <Button variant="ghost" size="sm" onClick={() => discard(e.key)}>Scarta</Button>
+    </div>)}
   </div>
 }
 
@@ -498,9 +510,13 @@ const hasStoredSession = () => Object.keys(localStorage).some(k => k.startsWith(
 export default function App() {
   const h = useHash(); const [ok, setOk] = useState<boolean | null>(null)
   const [recovery, setRecovery] = useState(false)
+  const [booklet, setBooklet] = useState(false)
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setOk(!!data.session || (!navigator.onLine && !!hasStoredSession())))
-    const { data } = supabase.auth.onAuthStateChange((_, s) => setOk(!!s || (!navigator.onLine && !!hasStoredSession())))
+    const { data } = supabase.auth.onAuthStateChange((_, s) => {
+      setOk(!!s || (!navigator.onLine && !!hasStoredSession()))
+      if (s) flush()
+    })
     return () => data.subscription.unsubscribe()
   }, [])
   if (ok === null) return null
@@ -508,7 +524,19 @@ export default function App() {
   const [, a, id] = h.split('/')
   return <div className="max-w-3xl mx-auto px-4 pb-16">{!ok ? <Landing onRecovery={() => setRecovery(true)} /> : <>
     <nav className="py-3 border-b border-neutral-300 flex gap-4 mobnav"><a href="#/">Isole</a><a href="#/specie">Archivio</a><a href="#/calendario">Calendario</a><a href="#/luoghi">Luoghi</a>
-      <span className="ml-auto flex gap-4"><a href="#/" onClick={e => { e.preventDefault(); exportZip() }}>Esporta tutto</a><a href="#/" onClick={() => supabase.auth.signOut()}>Esci</a></span></nav>
+      <span className="ml-auto flex gap-4">
+        <a href="#/" onClick={async e => {
+          e.preventDefault(); if (booklet) return
+          setBooklet(true)
+          try { await (await import('./lib/booklet')).exportBooklet() } catch (x: any) { alert(x.message) }
+          setBooklet(false)
+        }}>{booklet ? 'Preparo il libretto…' : 'Libretto'}</a>
+        <a href="#/" onClick={e => { e.preventDefault(); exportZip() }}>Esporta tutto</a>
+        <a href="#/" onClick={e => {
+          if (pendingCount() && !confirm('Ci sono modifiche del diario non ancora sincronizzate. Restano su questo dispositivo e partiranno al prossimo accesso. Uscire?')) return e.preventDefault()
+          supabase.auth.signOut()
+        }}>Esci</a>
+      </span></nav>
     <OfflineBar />
     {a === 'isola' ? <Island id={id} /> : a === 'specie' ? (id ? <Plant id={id} /> : <Species />) : a === 'calendario' ? <Calendar /> : a === 'luoghi' ? <Places /> : <Islands />}</>}</div>
 }

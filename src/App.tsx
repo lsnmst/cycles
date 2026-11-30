@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react'
+﻿import { lazy, Suspense, useEffect, useState } from 'react'
 import { supabase } from './lib/supabase'
 import { cached, fetchRows, warm, useOnline, peek, rowsKey } from './lib/cache'
 import { exportZip } from './lib/export'
@@ -19,6 +19,7 @@ const COL: R = {
   semina: '#d2fb85', trapianto: '#82ffff', potatura: '#c9b6ff', fioritura: '#fca0d8',
   raccolta: '#F4FF52', talea: '#ffc27a', divisione: '#e0c9a6', innesto: '#ff9b9b',
 }
+const MESI_NOMI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre']
 
 function useHash() {
   const [h, s] = useState(location.hash.slice(1) || '/')
@@ -50,6 +51,8 @@ const SHOTS = [
   { src: 'screens/isola.webp', cap: '' },
   { src: 'screens/luoghi.webp', cap: '' },
 ]
+
+const PlacesMap = lazy(() => import('@/components/PlacesMap').then(m => ({ default: m.PlacesMap })))
 
 function Landing({ onRecovery }: { onRecovery: () => void }) {
   return (
@@ -135,12 +138,60 @@ function Login({ onRecovery }: { onRecovery: () => void }) {
   </div>
 }
 
+function ThisMonth() {
+  const now = new Date().getMonth() + 1
+  const [m, setM] = useState(now), [tutte, setTutte] = useState(false)
+  const [cal, setCal] = useState<R[]>([])
+  useEffect(() => {
+    peek<R[]>('cal|all').then(h => { if (h) setCal(h) })
+    cached<R[]>('cal|all', () => supabase.from('species_calendar').select('*')).then(r => setCal(r.data ?? [])).catch(() => { })
+  }, [])
+  const [sp] = useRows('id,common_name', 'species', undefined, undefined, 'common_name')
+  const [is] = useRows('id,name', 'islands', undefined, undefined, 'sort_order')
+  const [links] = useRows('island_id,species_id', 'island_species', undefined, undefined, 'island_id')
+  const spName = new Map(sp.map(s => [s.id, s.common_name]))
+  const isName = new Map(is.map(i => [i.id, i.name]))
+  const where = (sid: string) => links.filter(l => l.species_id === sid).map(l => isName.get(l.island_id)).filter(Boolean) as string[]
+
+  const todo = ATT.map(a => ({
+    a,
+    items: cal.filter(c => c.month === m && c.activity === a)
+      .map(c => ({ id: c.species_id, name: spName.get(c.species_id) ?? '?', where: where(c.species_id) }))
+      .filter(x => tutte || x.where.length)
+      .sort((x, y) => x.name.localeCompare(y.name)),
+  })).filter(g => g.items.length)
+
+  const step = (d: number) => setM(x => (x + d + 11) % 12 + 1)
+  const nome = MESI_NOMI[m - 1]
+  return <section className="my-4 devofare">
+    <h2 className="flex flex-wrap items-center gap-1">
+      <Button type="button" variant="ghost" size="sm" title="Mese precedente" onClick={() => step(-1)}>‹</Button>
+      {m === now ? `Da fare questo mese (${nome}):` : `${nome[0].toUpperCase() + nome.slice(1)}:`}
+      <Button type="button" variant="ghost" size="sm" title="Mese successivo" onClick={() => step(1)}>›</Button>
+      {m !== now && <Button type="button" variant="ghost" size="sm" onClick={() => setM(now)}>torna a oggi</Button>}
+    </h2>
+    {todo.length ? todo.map(g => <div key={g.a} className="my-2">
+      <div className="inline-flex items-center gap-1 font-semibold">
+        <span className="inline-block h-3 w-3 rounded-sm border border-black/10" style={{ background: COL[g.a] }} />{g.a}
+      </div>
+      <ul className="list-disc pl-6 my-1">
+        {g.items.map(x => <li key={x.id}>
+          <a href={`#/specie/${x.id}`}>{x.name}</a>
+          {x.where.length > 0 && <span className="m"> · {x.where.join(', ')}</span>}
+        </li>)}
+      </ul>
+    </div>) : <p className="m">Niente in calendario per {m === now ? 'questo mese' : nome}.</p>}
+    <label className="text-sm m"><input type="checkbox" checked={tutte} onChange={e => setTutte(e.target.checked)} /> includi anche le specie dell'archivio che non sono in nessuna isola</label>
+  </section>
+}
+
 function Islands() {
   const [r, load] = useRows('*', 'islands', undefined, undefined, 'sort_order'); const [n, setN] = useState('')
   return <><h1>Le mie isole</h1>
     {r.map(i => <p key={i.id}><a href={`#/isola/${i.id}`}>{i.name}</a> <span className="m">{i.location_text}</span></p>)}
     <br /><br /><form onSubmit={e => { e.preventDefault(); ins('islands', { name: n }, () => { setN(''); load() }) }}>
-      <Input placeholder="Nome nuova isola" value={n} onChange={e => setN(e.target.value)} /> <Button type="submit" variant="outline" size="sm">Aggiungi isola</Button></form></>
+      <Input placeholder="Nome nuova isola" value={n} onChange={e => setN(e.target.value)} /> <Button type="submit" variant="outline" size="sm">Aggiungi isola</Button></form>
+    <ThisMonth /></>
 }
 
 function CalendarView({ species }: { species: R[] }) {
@@ -249,19 +300,34 @@ function FactItem({ f, onDelete, onSaved }: { f: R; onDelete: () => void; onSave
 
 function PlaceItem({ p, onDelete, onSaved }: { p: R; onDelete: () => void; onSaved: () => void }) {
   const [edit, setEdit] = useState(false), [title, setTitle] = useState(p.title), [body, setBody] = useState(p.body ?? '')
+  const [lat, setLat] = useState(String(p.lat ?? '')), [lng, setLng] = useState(String(p.lng ?? '')), [msg, setMsg] = useState('')
+  const coord = (v: string) => { const n = +v.trim().replace(',', '.'); return v.trim() !== '' && isFinite(n) ? n : null }
+  const here = () => navigator.geolocation.getCurrentPosition(
+    x => { setLat(x.coords.latitude.toFixed(6)); setLng(x.coords.longitude.toFixed(6)); setMsg('') },
+    e => setMsg('Posizione non disponibile: ' + e.message))
+  const reset = () => { setTitle(p.title); setBody(p.body ?? ''); setLat(String(p.lat ?? '')); setLng(String(p.lng ?? '')); setMsg(''); setEdit(false) }
   const save = async () => {
-    if (!title) return
-    const { error } = await supabase.from('places').update({ title, body }).eq('id', p.id)
-    if (error) return alert(error.message)
-    setEdit(false); onSaved()
+    if (!title) return setMsg('Il titolo è obbligatorio.')
+    const la = coord(lat), ln = coord(lng)
+    if (la === null || la < -90 || la > 90) return setMsg('Latitudine non valida (tra -90 e 90).')
+    if (ln === null || ln < -180 || ln > 180) return setMsg('Longitudine non valida (tra -180 e 180).')
+    const { error } = await supabase.from('places').update({ title, body, lat: la, lng: ln }).eq('id', p.id)
+    if (error) return setMsg(error.message)
+    setMsg(''); setEdit(false); onSaved()
   }
-  return <div className="my-4 luogo">
+  return <div id={'luogo-' + p.id} className="my-4 luogo" style={{ scrollMarginTop: '1rem' }}>
     {edit ? <div className="grid gap-2 max-w-xl">
       <Input value={title} onChange={e => setTitle(e.target.value)} />
+      <div className="flex flex-wrap gap-2 items-center">
+        <Input className="w-36" placeholder="lat" inputMode="decimal" value={lat} onChange={e => setLat(e.target.value)} />
+        <Input className="w-36" placeholder="lng" inputMode="decimal" value={lng} onChange={e => setLng(e.target.value)} />
+        <Button type="button" variant="outline" size="sm" onClick={here}>Usa la mia posizione</Button>
+      </div>
       <Textarea value={body} onChange={e => setBody(e.target.value)} />
-      <div className="flex gap-2">
-        <Button size="sm" onClick={save}>Salva</Button>
-        <Button size="sm" variant="ghost" onClick={() => { setTitle(p.title); setBody(p.body ?? ''); setEdit(false) }}>Annulla</Button>
+      <div className="flex gap-2 items-center">
+        <Button size="sm" variant="outline" onClick={save}>Salva</Button>
+        <Button size="sm" variant="ghost" onClick={reset}>Annulla</Button>
+        <span className="text-sm text-red-700">{msg}</span>
       </div>
     </div> : <>
       <b>{p.title}</b> <span className="m">{p.islands?.name}</span>{' '}
@@ -271,7 +337,6 @@ function PlaceItem({ p, onDelete, onSaved }: { p: R; onDelete: () => void; onSav
     <MediaBlock col="place_id" id={p.id} />
     <Button variant="ghost" size="sm" onClick={() => setEdit(true)}>Modifica</Button>
     <Button variant="ghost" size="sm" onClick={onDelete}>Elimina luogo</Button>
-
   </div>
 }
 
@@ -456,6 +521,12 @@ function Places() {
     {[...r]
       .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))
       .map(p => <PlaceItem key={p.id} p={p} onDelete={() => delPlace(p.id)} onSaved={load} />)}
+    <Suspense fallback={<div className="h-80 my-3 rounded-md border" />}>
+      <PlacesMap places={r} islands={is}
+        onPick={(lat, lng) => setF(f => ({ ...f, lat: String(lat), lng: String(lng) }))}
+        pick={f.lat && f.lng ? { lat: +f.lat, lng: +f.lng } : null} />
+    </Suspense>
+
   </>
 }
 

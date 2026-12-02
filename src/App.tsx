@@ -1,6 +1,6 @@
-﻿import { lazy, Suspense, useEffect, useState } from 'react'
+﻿import { useEffect, useRef, useState, lazy, Suspense } from 'react'
 import { supabase } from './lib/supabase'
-import { cached, fetchRows, warm, useOnline, peek, rowsKey } from './lib/cache'
+import { cached, fetchRows, warm, useOnline, peek, rowsKey, allCalendar } from './lib/cache'
 import { exportZip } from './lib/export'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -29,13 +29,17 @@ function useHash() {
 }
 function useRows(sel: string, table: string, col?: string, val?: string, order = 'created_at') {
   const [r, s] = useState<R[]>([])
+  const seq = useRef(0), fresh = useRef(false)
   const load = async () => {
+    const my = ++seq.current
     const hit = await peek<R[]>(rowsKey(sel, table, col, val, order))
-    if (hit) s(hit)
-    try { s(await fetchRows(sel, table, col, val, order)) }
-    catch (e: any) { console.error(`[${table}]`, e.message); if (!hit) s([]) }
+    if (hit && !fresh.current && my === seq.current) s(hit)
+    try {
+      const d = await fetchRows(sel, table, col, val, order)
+      if (my === seq.current) { s(d); fresh.current = true }
+    } catch (e: any) { console.error(`[${table}]`, e.message); if (!hit && my === seq.current) s([]) }
   }
-  useEffect(() => { load() }, [table, col, val])
+  useEffect(() => { fresh.current = false; load() }, [table, col, val])
   return [r, load] as const
 }
 
@@ -145,7 +149,7 @@ function ThisMonth() {
   const [cal, setCal] = useState<R[]>([])
   useEffect(() => {
     peek<R[]>('cal|all').then(h => { if (h) setCal(h) })
-    cached<R[]>('cal|all', () => supabase.from('species_calendar').select('*')).then(r => setCal(r.data ?? [])).catch(() => { })
+    cached<R[]>('cal|all', allCalendar).then(r => setCal(r.data ?? [])).catch(() => { })
   }, [])
   const [sp] = useRows('id,common_name', 'species', undefined, undefined, 'common_name')
   const [is] = useRows('id,name', 'islands', undefined, undefined, 'sort_order')
@@ -200,7 +204,7 @@ function CalendarView({ species }: { species: R[] }) {
   const [all, setAll] = useState<R[]>([]), [a, setA] = useState('tutte')
   useEffect(() => {
     peek<R[]>('cal|all').then(h => { if (h) setAll(h) })
-    cached<R[]>('cal|all', () => supabase.from('species_calendar').select('*')).then(r => setAll(r.data ?? [])).catch(() => { })
+    cached<R[]>('cal|all', allCalendar).then(r => setAll(r.data ?? [])).catch(() => { })
   }, [])
   const ids = new Set(species.map(s => s.id))
   const cal = all.filter(c => ids.has(c.species_id))
@@ -439,6 +443,9 @@ function Plant({ id }: { id: string }) {
   const [isl] = useRows('role,islands(id,name)', 'island_species', 'species_id', id, 'role')
   const [notes, setNotes] = useState(''), [saved, setSaved] = useState(''), [msg, setMsg] = useState('')
   const [t, setT] = useState(''), [b, setB] = useState('')
+  const [mk, setMk] = useState<Set<string>>(new Set())
+  const pend = useRef(0), chain = useRef<Promise<void>>(Promise.resolve())
+  useEffect(() => { if (!pend.current) setMk(new Set(cal.map(c => `${c.activity}|${c.month}`))) }, [cal])
   useEffect(() => {
     if (!s) return
     const incoming = s.notes ?? ''
@@ -468,8 +475,19 @@ function Plant({ id }: { id: string }) {
     if (error) return alert(error.message)
     location.hash = '#/specie'
   }
-  const has = (a: string, m: number) => cal.some(c => c.activity === a && c.month === m)
-  const tog = async (a: string, m: number) => { has(a, m) ? await supabase.from('species_calendar').delete().match({ species_id: id, activity: a, month: m }) : await supabase.from('species_calendar').insert({ species_id: id, activity: a, month: m }); loadC() }
+  const has = (a: string, m: number) => mk.has(`${a}|${m}`)
+  const tog = (a: string, m: number) => {
+    if (!navigator.onLine) return alert('Sei offline: il calendario si modifica solo con la connessione.')
+    const k = `${a}|${m}`, on = !mk.has(k)
+    setMk(prev => { const n = new Set(prev); on ? n.add(k) : n.delete(k); return n })
+    pend.current++
+    chain.current = chain.current.then(async () => {
+      const { error } = on
+        ? await supabase.from('species_calendar').upsert({ species_id: id, activity: a, month: m }, { ignoreDuplicates: true })
+        : await supabase.from('species_calendar').delete().match({ species_id: id, activity: a, month: m })
+      if (error) alert(`Calendario non salvato (${a}, ${MESI_NOMI[m - 1]}): ${error.message}`)
+    }).finally(() => { if (--pend.current === 0) loadC() })
+  }
   return <><br /><a href="#/specie">← Archivio</a><h1>{s.common_name} <i className="m text-base">{s.scientific_name}</i></h1>
     <h2>Isole</h2>{isl.map(x => <p key={x.islands.id}><a href={`#/isola/${x.islands.id}`}>{x.islands.name}</a> · {x.role}</p>)}
     <h2>Foto per riconoscimento</h2>

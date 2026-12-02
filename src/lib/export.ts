@@ -1,5 +1,7 @@
 import JSZip from 'jszip'
 import { supabase } from './supabase'
+import { allRows } from './cache'
+
 const T = ['islands', 'notes', 'note_media', 'species', 'species_facts', 'island_species', 'species_calendar', 'places', 'data_tables']
 const csv = (rows: any[]) => {
   if (!rows.length) return ''
@@ -9,7 +11,7 @@ const csv = (rows: any[]) => {
 export async function exportZip() {
   const z = new JSZip(); const d: Record<string, any[]> = {}
   for (const t of T) {
-    const { data } = await supabase.from(t).select('*'); d[t] = data ?? []
+    const { data } = await allRows(t); d[t] = data ?? []
     z.file(`json/${t}.json`, JSON.stringify(d[t], null, 2)); z.file(`csv/${t}.csv`, csv(d[t]))
   }
   for (const m of d.note_media) if (m.path) {

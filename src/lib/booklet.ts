@@ -4,6 +4,7 @@ import {
 } from 'docx'
 import { supabase } from './supabase'
 import { num } from '@/components/DataTables'
+import { allRows } from './cache'
 
 type R = Record<string, any>
 const T = ['islands', 'notes', 'note_media', 'species', 'species_facts', 'island_species', 'species_calendar', 'places', 'data_tables']
@@ -40,7 +41,7 @@ const gap = () => new Paragraph({ spacing: { after: 120 }, children: [] })
 export async function exportBooklet() {
   const d: Record<string, R[]> = {}
   for (const t of T) {
-    const { data, error } = await supabase.from(t).select('*')
+    const { data, error } = await allRows(t)
     if (error) throw error
     d[t] = data ?? []
   }

@@ -34,7 +34,7 @@ export async function fetchRows(sel: string, table: string, col?: string, val?: 
 
 export async function warm() {
     const f = (sel: string, t: string, col?: string, val?: string, order = 'created_at') => fetchRows(sel, t, col, val, order, true)
-    await cached('cal|all', () => supabase.from('species_calendar').select('*'), true).catch(() => { })
+    await cached('cal|all', allCalendar, true).catch(() => { })
     const [islands, species] = await Promise.all([
         f('*', 'islands', undefined, undefined, 'sort_order'),
         f('*', 'species', undefined, undefined, 'common_name'),
@@ -42,7 +42,7 @@ export async function warm() {
         f('id,common_name,scientific_name', 'species', undefined, undefined, 'common_name'),
         f('id,common_name', 'species', undefined, undefined, 'common_name'),
         f('*,islands(name)', 'places'),
-        cached('cal|all', () => supabase.from('species_calendar').select('*'), true),
+        cached('cal|all', allCalendar, true),
     ])
     for (const i of islands) await Promise.all([
         f('*', 'islands', 'id', i.id),
@@ -69,3 +69,19 @@ export function useOnline() {
     }, [])
     return o
 }
+
+const KEYS: Record<string, string[]> = { species_calendar: ['species_id', 'activity', 'month'], island_species: ['island_id', 'species_id'] }
+
+export async function allRows(table: string) {
+    const out: R[] = []
+    for (let from = 0; ; from += 1000) {
+        let q: any = supabase.from(table).select('*')
+        for (const c of KEYS[table] ?? ['id']) q = q.order(c)
+        const { data, error } = await q.range(from, from + 999)
+        if (error) return { data: null, error }
+        out.push(...(data ?? []))
+        if (!data || data.length < 1000) break
+    }
+    return { data: out, error: null }
+}
+export const allCalendar = () => allRows('species_calendar')

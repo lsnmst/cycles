@@ -10,6 +10,7 @@ import { MediaBlock } from '@/components/MediaBlock'
 import { purgeMedia } from '@/lib/media'
 import { PhotoGallery } from '@/components/PhotoGallery'
 import { DataTables } from '@/components/DataTables'
+import { MoonCalendar } from '@/components/MoonCalendar'
 import { enqueue, queueFiles, withPending, useOutbox, retry, discard, describe, pendingCount, flush } from '@/lib/outbox'
 
 type R = Record<string, any>
@@ -191,7 +192,8 @@ function Islands() {
     {r.map(i => <p key={i.id}><a href={`#/isola/${i.id}`}>{i.name}</a> <span className="m">{i.location_text}</span></p>)}
     <br /><br /><form onSubmit={e => { e.preventDefault(); ins('islands', { name: n }, () => { setN(''); load() }) }}>
       <Input placeholder="Nome nuova isola" value={n} onChange={e => setN(e.target.value)} /> <Button type="submit" variant="outline" size="sm">Aggiungi isola</Button></form>
-    <ThisMonth /></>
+    <ThisMonth />
+    <MoonCalendar /></>
 }
 
 function CalendarView({ species }: { species: R[] }) {

@@ -105,6 +105,11 @@ button:hover {
   padding: 1rem;
 }
 
+.luna {
+  background: #aee5ff;
+  padding: 1rem;
+}
+
 .cache {
   font-size: 0.7rem;
 }
